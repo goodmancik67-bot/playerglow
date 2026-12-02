@@ -1,44 +1,54 @@
 package com.example.playerglow;
 
-import net.minecraft.client.MinecraftClient;
-import net.minecraft.client.gui.DrawContext;
-import net.minecraft.client.gui.screen.Screen;
-import net.minecraft.client.util.math.MatrixStack;
-import net.minecraft.text.Text;
 import org.lwjgl.glfw.GLFW;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Random;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.DoubleConsumer;
 import java.util.function.DoubleSupplier;
 import java.util.function.IntConsumer;
 import java.util.function.IntSupplier;
+import net.minecraft.class_2561;
+import net.minecraft.class_310;
+import net.minecraft.class_332;
+import net.minecraft.class_437;
+import net.minecraft.class_4587;
 
-import static com.example.playerglow.UiDraw.BORDER;
-import static com.example.playerglow.UiDraw.C1;
-import static com.example.playerglow.UiDraw.C2;
-import static com.example.playerglow.UiDraw.CARD_OFF;
-import static com.example.playerglow.UiDraw.MUTED;
-import static com.example.playerglow.UiDraw.TEXT;
-import static com.example.playerglow.UiDraw.TRACK;
-import static com.example.playerglow.UiDraw.WHITE;
-import static com.example.playerglow.UiDraw.WIN_BG;
 import static com.example.playerglow.UiDraw.alpha;
 import static com.example.playerglow.UiDraw.lerp;
 
-public class PlayerGlowScreen extends Screen {
-	// design size of the window (GUI units); everything is laid out in this space
-	private static final int W = 372, H = 300, SB = 98, WRAD = 14;
-	private static final int CX = SB + 12, CW = W - SB - 24;
+/**
+ * Menu: dark window, text tabs on top, two-column list of rows (label, "..." settings, switch),
+ * floating dock under the window. Everything is drawn in a 400 x 250 design space.
+ */
+public class PlayerGlowScreen extends class_437 {
+	// ---- design space ----
+	private static final int W = 400, H = 250, WRAD = 5;
+	private static final float PAD = 12f, GAP = 8f, COLW = (W - 2 * PAD - GAP) / 2f;
+	private static final float ROWH = 26f, PITCH = 30f, TOP = 44f, VIEW_TOP = 38f;
+	// dock (floating pill that overlaps the bottom edge of the window)
+	private static final float DW = 68f, DH = 28f, DX = (W - DW) / 2f, DY = H - 12.5f;
+
+	// ---- palette ----
+	private static final int BG = 0xFF0D0D17;
+	private static final int CARD = 0xFF141421;
+	private static final int LINE = 0x14FFFFFF;
+	private static final int ACC = 0xFF5B47E8;
+	private static final int ACC2 = 0xFF7A5CF6;
+	private static final int TXT = 0xFFEDEDF5;
+	private static final int DIM = 0xFF4E4E60;
+	private static final int DIM2 = 0xFF7B7B8E;
+	private static final int OFF_TRACK = 0xFF232331;
+	private static final int OFF_KNOB = 0xFF5A5A70;
+	private static final int GREEN = 0xFF3DDC6B;
+	private static final float TXT_SCALE = 0.85f;
 
 	private static final int CAT_COMBAT = 0, CAT_RENDER = 1, CAT_SETTINGS = 2, CAT_UTILS = 3;
-	private static final int[] CAT_ORDER = { CAT_COMBAT, CAT_RENDER, CAT_UTILS, CAT_SETTINGS };
+	private static final int[] TAB_ORDER = { CAT_COMBAT, CAT_RENDER, CAT_UTILS };
 	private static final String[] CAT_NAMES = { "Combat", "Render", "Settings", "Utilities" };
 	private static final int VIEW_LIST = -1, VIEW_AIMBOT = 0, VIEW_CRYSTAL = 1, VIEW_ESP = 2, VIEW_HAT = 3, VIEW_ITEM = 4, VIEW_FASTPLACE = 5, VIEW_SPRINT = 6, VIEW_BLOCK = 7, VIEW_VEL = 8, VIEW_TARGET = 9, VIEW_ARROW = 10, VIEW_CYCLONE = 11;
-	private boolean tight = false;
 	private Module listening = null;
 
 	// window position offset (kept while the game is running)
@@ -51,8 +61,8 @@ public class PlayerGlowScreen extends Screen {
 		final int cat, gearView;
 		final BooleanSupplier get;
 		final Consumer<Boolean> set;
-		float x, y, w, h;
-		float on, hover, gearHover, rip = -1f;
+		float x, y, baseY, w, h;
+		float on, hover, dotsHover;
 		boolean visible;
 
 		Module(String name, String desc, int cat, int gearView, BooleanSupplier get, Consumer<Boolean> set) {
@@ -68,6 +78,9 @@ public class PlayerGlowScreen extends Screen {
 		boolean contains(double mx, double my) {
 			return visible && mx >= x && mx < x + w && my >= y && my < y + h;
 		}
+
+		/** centre of the "..." button */
+		float dotsX() { return x + w - 10f - 17f - 12f; }
 	}
 
 	private static final class Toggle {
@@ -134,34 +147,31 @@ public class PlayerGlowScreen extends Screen {
 		}
 	}
 
-	private static final class Flake {
-		float x, y, speed, size, phase, rot, rotSpeed, alpha;
-	}
-
-	private static final class Spark {
-		float x, y, vx, vy, age, life, size;
-	}
-
 	private final List<Module> modules = new ArrayList<>();
 	private final List<Toggle> toggles = new ArrayList<>();
 	private final List<Slider> sliders = new ArrayList<>();
 	private Swatches swatches = null;
-	private final List<Flake> flakes = new ArrayList<>();
-	private final List<Spark> sparks = new ArrayList<>();
-	private final Random rnd = new Random();
 
 	private int cat = CAT_COMBAT;
+	private int lastModCat = CAT_COMBAT;
 	private int view = VIEW_LIST;
-	private boolean compact = false;
 	private String viewTitle = "";
 	private String query = "";
 	private boolean searchFocus = false;
 
 	private final float[] catOn = {1f, 0f, 0f, 0f};
-	private float backHover = 0f, exitHover = 0f;
+	private float backHover = 0f;
+	private final float[] dockOn = {1f, 0f, 0f};
+	private final float[] dockHover = {0f, 0f, 0f};
+	private float searchHover = 0f, gearHover = 0f;
 	private Slider dragSlider = null;
 	private boolean movingWindow = false;
 	private boolean closing = false;
+
+	// scrolling of the module list
+	private float scroll = 0f, scrollTarget = 0f, maxScroll = 0f;
+	private Module hoverMod = null;
+	private long hoverSince = 0L;
 
 	private long openStart = System.nanoTime();
 	private long closeStart = 0L;
@@ -172,7 +182,7 @@ public class PlayerGlowScreen extends Screen {
 	private float tx = 0f, ty = 0f, ts = 1f;
 
 	public PlayerGlowScreen() {
-		super(Text.literal("Playboi Carti Client"));
+		super(class_2561.method_43470("Playboi Carti Client"));
 		contentStart = openStart - 1_000_000_000L;
 
 		modules.add(new Module("Aimbot", "Наводит прицел на\nигроков и мобов", CAT_COMBAT, VIEW_AIMBOT,
@@ -204,7 +214,7 @@ public class PlayerGlowScreen extends Screen {
 				() -> PlayerGlowClient.xray,
 				v -> {
 					PlayerGlowClient.xray = v;
-					MinecraftClient.getInstance().worldRenderer.reload();
+					class_310.method_1551().field_1769.method_3279();
 				}));
 		modules.add(new Module("Target HUD", "Здоровье цели на 2 секунды\nпосле вашего удара", CAT_RENDER, -1,
 				() -> PlayerGlowClient.targetHud, v -> PlayerGlowClient.targetHud = v));
@@ -237,7 +247,7 @@ public class PlayerGlowScreen extends Screen {
 	// ---------- layout ----------
 
 	@Override
-	protected void init() {
+	protected void method_25426() {
 		layout();
 	}
 
@@ -249,8 +259,12 @@ public class PlayerGlowScreen extends Screen {
 		if (view == VIEW_LIST) {
 			layoutList();
 		} else {
+			scroll = 0f;
+			scrollTarget = 0f;
+			maxScroll = 0f;
 			layoutSettings();
 		}
+		applyScroll();
 	}
 
 	private boolean matches(Module m) {
@@ -260,75 +274,38 @@ public class PlayerGlowScreen extends Screen {
 		return m.cat == cat;
 	}
 
-	/** Two fluffy snow drifts sitting on the bottom edge of the window. */
-	private void drawSnowDrifts() {
-		float[][] d = { { 124f, 100f, 24f }, { 314f, 88f, 20f } };
-		int white = fa(0xF2FFFFFF), shade = fa(0xFFD3E2F5);
-		for (float[] m : d) {
-			float cx = m[0], w = m[1], h = m[2];
-			float by = H - 2f;
-			UiDraw.Gfx.shadow(cx - w / 2f, by - h, w, h, h / 2f, 6f, fa(0x30AFCBFF));
-			UiDraw.Gfx.rr(cx - w / 2f, by - h * 0.55f, w, h * 0.55f, h * 0.27f, shade);
-			UiDraw.Gfx.circle(cx - w * 0.30f, by - h * 0.50f, h * 0.38f, white);
-			UiDraw.Gfx.circle(cx - w * 0.08f, by - h * 0.62f, h * 0.50f, white);
-			UiDraw.Gfx.circle(cx + w * 0.16f, by - h * 0.55f, h * 0.42f, white);
-			UiDraw.Gfx.circle(cx + w * 0.34f, by - h * 0.42f, h * 0.32f, white);
-			UiDraw.Gfx.rr(cx - w * 0.46f, by - h * 0.40f, w * 0.92f, h * 0.38f, h * 0.19f, white);
-		}
-	}
-
-	/** Santa hat perched on the top-right corner of the window. */
-	private void drawSantaHat(float time) {
-		float sway = (float) Math.sin(time * 1.4f) * 1.6f;
-		int red = fa(0xFFD9252E), redDark = fa(0xFFA81820), white = fa(0xFFFFFFFF), fur = fa(0xFFEAF0F8);
-		// body: chain of circles from the brim (lower right) bending up-left to the tip
-		float[][] body = { { 358f, 8f, 17f }, { 352f, -2f, 16.5f }, { 345f, -11f, 15f }, { 337f, -19f, 13f },
-				{ 328f, -24f, 10.5f }, { 319f + sway * 0.4f, -25f, 8f }, { 311f + sway * 0.8f, -22f, 6f } };
-		for (float[] c : body) UiDraw.Gfx.circle(c[0] + 1.5f, c[1] + 2f, c[2], redDark);
-		for (float[] c : body) UiDraw.Gfx.circle(c[0], c[1], c[2], red);
-		// highlight
-		UiDraw.Gfx.circle(346f, -8f, 5f, fa(0x35FFFFFF));
-		// fur brim (rounded bar + puffs)
-		UiDraw.Gfx.line(338f, 12f, 378f, 26f, 13f, fur);
-		for (int i = 0; i < 6; i++) {
-			float t = i / 5f;
-			UiDraw.Gfx.circle(338f + 40f * t, 12f + 14f * t, 7f, white);
-		}
-		// pompom
-		UiDraw.Gfx.circle(306f + sway, -19f, 7.5f, white);
-		UiDraw.Gfx.circle(304.5f + sway, -20.5f, 2.4f, fa(0x66C7D9F0));
-	}
-
 	private void layoutList() {
-		float cw = (CW - 8) / 2f;
-		int count = 0;
-		for (Module m : modules) if (matches(m)) count++;
-		compact = count > 8;
-		tight = count > 12;
-		float ch = tight ? 32f : compact ? 34f : 44f;
-		float gap = tight ? 3f : compact ? 4f : 8f;
-		float top = tight ? 44f : compact ? 46f : 50f;
 		int i = 0;
 		for (Module m : modules) {
 			m.visible = matches(m);
 			if (!m.visible) continue;
-			m.x = CX + (i % 2) * (cw + 8);
-			m.y = top + (i / 2) * (ch + gap);
-			m.w = cw;
-			m.h = ch;
+			m.x = PAD + (i % 2) * (COLW + GAP);
+			m.baseY = TOP + (i / 2) * PITCH;
+			m.w = COLW;
+			m.h = ROWH;
 			i++;
 		}
+		int rows = (i + 1) / 2;
+		float contentBottom = TOP + rows * PITCH - (PITCH - ROWH) + 30f; // room for the dock
+		maxScroll = Math.max(0f, contentBottom - H);
+		scrollTarget = Math.max(0f, Math.min(maxScroll, scrollTarget));
+		scroll = Math.max(0f, Math.min(maxScroll, scroll));
+
 		if (query.isEmpty() && cat == CAT_SETTINGS) {
 			pendingScale = menuScale;
 			Slider a = new Slider("Menu size", 50.0, 140.0, 5.0,
 					() -> pendingScale * 100.0, v -> pendingScale = (float) (v / 100.0), "%.0f%%", false);
-			a.x = CX; a.y = 50; a.w = CW; a.h = 36;
+			a.x = PAD; a.y = TOP; a.w = W - 2 * PAD; a.h = 32;
 			Slider b = new Slider("Menu opacity", 30.0, 100.0, 5.0,
 					() -> menuOpacity * 100.0, v -> menuOpacity = (float) (v / 100.0), "%.0f%%", false);
-			b.x = CX; b.y = 90; b.w = CW; b.h = 36;
+			b.x = PAD; b.y = TOP + 36; b.w = W - 2 * PAD; b.h = 32;
 			sliders.add(a);
 			sliders.add(b);
 		}
+	}
+
+	private void applyScroll() {
+		for (Module m : modules) m.y = m.baseY - scroll;
 	}
 
 	private void layoutSettings() {
@@ -425,21 +402,26 @@ public class PlayerGlowScreen extends Screen {
 					() -> PlayerGlowClient.hatAlpha * 100.0, v -> PlayerGlowClient.hatAlpha = (float) (v / 100.0), "%.0f%%", false));
 		}
 
-		float y = 50;
+		float y = TOP;
+		int n = 0;
 		for (Toggle t : ts) {
-			t.x = CX; t.y = y; t.w = CW; t.h = 26;
+			t.x = PAD + (n % 2) * (COLW + GAP);
+			t.y = TOP + (n / 2) * PITCH;
+			t.w = COLW;
+			t.h = ROWH;
 			toggles.add(t);
-			y += 30;
+			n++;
 		}
+		y = TOP + ((n + 1) / 2) * PITCH;
 		if (sw != null) {
-			sw.x = CX; sw.y = y; sw.w = CW; sw.h = 30;
+			sw.x = PAD; sw.y = y; sw.w = W - 2 * PAD; sw.h = 28;
 			swatches = sw;
-			y += 34;
+			y += 32;
 		}
 		for (Slider s : ss) {
-			s.x = CX; s.y = y; s.w = CW; s.h = 36;
+			s.x = PAD; s.y = y; s.w = W - 2 * PAD; s.h = 32;
 			sliders.add(s);
-			y += 40;
+			y += 36;
 		}
 	}
 
@@ -453,13 +435,17 @@ public class PlayerGlowScreen extends Screen {
 
 	private void setCat(int c) {
 		cat = c;
+		if (c != CAT_SETTINGS) lastModCat = c;
 		query = "";
+		searchFocus = false;
+		scroll = 0f;
+		scrollTarget = 0f;
 		contentStart = System.nanoTime();
 		layout();
 	}
 
 	@Override
-	public void close() {
+	public void method_25419() {
 		if (!closing) {
 			closing = true;
 			closeStart = System.nanoTime();
@@ -480,38 +466,49 @@ public class PlayerGlowScreen extends Screen {
 		return alpha(c, fade);
 	}
 
-	private void txt(DrawContext c, String s, float x, float y, float scale, int color) {
-		UiDraw.txt(c, this.textRenderer, s, x, y, scale, fa(color));
+	private void txt(class_332 c, String s, float x, float y, float scale, int color) {
+		UiDraw.txt(c, this.field_22793, s, x, y, scale, fa(color));
 	}
 
 	private float tw(String s, float scale) {
-		return UiDraw.width(this.textRenderer, s, scale);
+		return UiDraw.width(this.field_22793, s, scale);
 	}
 
-	private void initFlakes() {
-		if (!flakes.isEmpty()) return;
-		for (int i = 0; i < 26; i++) {
-			Flake f = new Flake();
-			resetFlake(f, true);
-			flakes.add(f);
+	/** x of the i-th tab label (labels are laid out left to right after the logo). */
+	private float tabX(int i) {
+		float x = 44f;
+		for (int k = 0; k < i; k++) x += tw(CAT_NAMES[TAB_ORDER[k]], TXT_SCALE) + 16f;
+		return x;
+	}
+
+	private static boolean inRect(double mx, double my, float x, float y, float w, float h) {
+		return mx >= x && mx < x + w && my >= y && my < y + h;
+	}
+
+	private static float dockCx(int i) { return W / 2f + (i - 1) * 22f; }
+
+	private static float dockCy() { return DY + DH / 2f; }
+
+	private boolean inDock(double lmx, double lmy) {
+		return inRect(lmx, lmy, DX, DY, DW, DH);
+	}
+
+	private int dockIndexAt(double lmx, double lmy) {
+		for (int i = 0; i < 3; i++) {
+			if (inRect(lmx, lmy, dockCx(i) - 10f, dockCy() - 10f, 20f, 20f)) return i;
 		}
+		return -1;
 	}
 
-	private void resetFlake(Flake f, boolean anywhere) {
-		f.x = rnd.nextFloat() * W;
-		f.y = anywhere ? rnd.nextFloat() * H : -8f;
-		f.speed = 5f + rnd.nextFloat() * 9f;
-		f.size = 2.2f + rnd.nextFloat() * 3.6f;
-		f.phase = rnd.nextFloat() * 6.28f;
-		f.rot = rnd.nextFloat() * 3.14f;
-		f.rotSpeed = (rnd.nextFloat() - 0.5f) * 0.5f;
-		f.alpha = 0.22f + rnd.nextFloat() * 0.45f;
+	private void goBackToList() {
+		view = VIEW_LIST;
+		setCat(cat);
 	}
 
 	// ---------- render ----------
 
 	@Override
-	public void render(DrawContext ctx, int mouseX, int mouseY, float delta) {
+	public void method_25394(class_332 ctx, int mouseX, int mouseY, float delta) {
 		long now = System.nanoTime();
 		float dt = Math.min(0.1f, (now - lastNanos) / 1_000_000_000f);
 		lastNanos = now;
@@ -519,53 +516,67 @@ public class PlayerGlowScreen extends Screen {
 
 		float p;
 		if (closing) {
-			p = 1f - (now - closeStart) / 1_000_000_000f / 0.35f;
+			p = 1f - (now - closeStart) / 1_000_000_000f / 0.3f;
 			if (p <= 0f) {
-				MinecraftClient.getInstance().setScreen(null);
+				class_310.method_1551().method_1507(null);
 				return;
 			}
 		} else {
-			p = (now - openStart) / 1_000_000_000f / 0.5f;
+			p = (now - openStart) / 1_000_000_000f / 0.4f;
 		}
 		float ease = smooth(p);
-		float cf = 0.25f + 0.75f * smooth((now - contentStart) / 1_000_000_000f / 0.3f);
+		float cf = 0.3f + 0.7f * smooth((now - contentStart) / 1_000_000_000f / 0.25f);
 		fade = ease;
 
-		this.renderBackground(ctx, mouseX, mouseY, delta);
+		this.method_25420(ctx, mouseX, mouseY, delta);
 
-		float screenFit = Math.min((this.width - 10f) / W, (this.height - 10f) / H);
+		float screenFit = Math.min((this.field_22789 - 10f) / W, (this.field_22790 - 10f) / (H + 20f));
 		float base = Math.max(0.3f, Math.min(screenFit, menuScale));
-		float sa = 0.94f + 0.06f * ease;
+		float sa = 0.95f + 0.05f * ease;
 		ts = base * sa;
-		tx = (this.width - W * ts) / 2f + offX;
-		ty = (this.height - H * ts) / 2f + offY + (1f - ease) * 14f;
+		tx = (this.field_22789 - W * ts) / 2f + offX;
+		ty = (this.field_22790 - (H + 16f) * ts) / 2f + offY + (1f - ease) * 12f;
 
 		double lmx = (mouseX - tx) / ts, lmy = (mouseY - ty) / ts;
 		boolean live = !closing;
-		float k = Math.min(1f, dt * 8f);
-		float kSlow = Math.min(1f, dt * 6f);
+		float k = Math.min(1f, dt * 10f);
+		float kSlow = Math.min(1f, dt * 8f);
 
 		// ---- animation state ----
-		catOn[0] += ((cat == CAT_COMBAT && view == VIEW_LIST && query.isEmpty() ? 1f : 0f) - catOn[0]) * k;
-		catOn[1] += ((cat == CAT_RENDER && view == VIEW_LIST && query.isEmpty() ? 1f : 0f) - catOn[1]) * k;
-		catOn[2] += ((cat == CAT_SETTINGS && view == VIEW_LIST && query.isEmpty() ? 1f : 0f) - catOn[2]) * k;
-		catOn[3] += ((cat == CAT_UTILS && view == VIEW_LIST && query.isEmpty() ? 1f : 0f) - catOn[3]) * k;
-		boolean overExit = live && inRect(lmx, lmy, 8, H - 36, SB - 16, 26);
-		exitHover += ((overExit ? 1f : 0f) - exitHover) * k;
-		boolean overBack = live && view != VIEW_LIST && Math.hypot(lmx - (CX + 11), lmy - 25) <= 12;
+		boolean listPage = view == VIEW_LIST && query.isEmpty();
+		for (int i = 0; i < 4; i++) {
+			float target = (cat == i && listPage && i != CAT_SETTINGS) ? 1f : 0f;
+			catOn[i] += (target - catOn[i]) * k;
+		}
+		boolean modulesPage = view != VIEW_LIST || cat != CAT_SETTINGS || !query.isEmpty();
+		dockOn[0] += ((modulesPage ? 1f : 0f) - dockOn[0]) * k;
+		dockOn[1] += ((!modulesPage ? 1f : 0f) - dockOn[1]) * k;
+		int dIdx = live ? dockIndexAt(lmx, lmy) : -1;
+		for (int i = 0; i < 3; i++) dockHover[i] += ((dIdx == i ? 1f : 0f) - dockHover[i]) * k;
+		searchHover += (((live && Math.hypot(lmx - 330, lmy - 20) <= 9) ? 1f : 0f) - searchHover) * k;
+		gearHover += (((live && Math.hypot(lmx - 348, lmy - 20) <= 9) ? 1f : 0f) - gearHover) * k;
+		boolean overBack = live && view != VIEW_LIST && Math.hypot(lmx - (PAD + 9), lmy - 20) <= 11;
 		backHover += ((overBack ? 1f : 0f) - backHover) * k;
 
+		scroll += (scrollTarget - scroll) * Math.min(1f, dt * 14f);
+		if (Math.abs(scrollTarget - scroll) < 0.05f) scroll = scrollTarget;
+		applyScroll();
+
+		Module hovered = null;
+		boolean contentHit = live && lmy >= VIEW_TOP && !inDock(lmx, lmy);
 		for (Module m : modules) {
 			if (!m.visible) continue;
-			boolean gOver = live && m.gearView >= 0 && Math.hypot(lmx - gearX(m), lmy - gearY(m)) <= 9;
-			boolean over = live && m.contains(lmx, lmy) && !gOver;
-			m.hover += ((over ? 1f : 0f) - m.hover) * k;
-			m.gearHover += ((gOver ? 1f : 0f) - m.gearHover) * k;
+			boolean dOver = contentHit && m.gearView >= 0 && inRect(lmx, lmy, m.dotsX() - 8f, m.y, 16f, m.h)
+					&& m.contains(lmx, lmy);
+			boolean over = contentHit && m.contains(lmx, lmy);
+			if (over) hovered = m;
+			m.hover += ((over && !dOver ? 1f : 0f) - m.hover) * k;
+			m.dotsHover += ((dOver ? 1f : 0f) - m.dotsHover) * k;
 			m.on += ((m.get.getAsBoolean() ? 1f : 0f) - m.on) * kSlow;
-			if (m.rip >= 0f) {
-				m.rip += dt / 0.7f;
-				if (m.rip > 1f) m.rip = -1f;
-			}
+		}
+		if (hovered != hoverMod) {
+			hoverMod = hovered;
+			hoverSince = now;
 		}
 		for (Toggle t : toggles) {
 			t.hover += (((live && t.contains(lmx, lmy)) ? 1f : 0f) - t.hover) * k;
@@ -574,263 +585,243 @@ public class PlayerGlowScreen extends Screen {
 		for (Slider s : sliders) {
 			s.hover += (((live && (s.contains(lmx, lmy) || dragSlider == s)) ? 1f : 0f) - s.hover) * k;
 		}
-		for (int i = sparks.size() - 1; i >= 0; i--) {
-			Spark sp = sparks.get(i);
-			sp.age += dt;
-			sp.x += sp.vx * dt;
-			sp.y += sp.vy * dt;
-			sp.vx *= 0.97f;
-			sp.vy *= 0.97f;
-			if (sp.age >= sp.life) sparks.remove(i);
-		}
-		initFlakes();
-		for (Flake f : flakes) {
-			f.y += f.speed * dt;
-			f.x += (float) Math.sin(time * 0.7f + f.phase) * 5f * dt;
-			f.rot += f.rotSpeed * dt;
-			if (f.y > H + 8f) resetFlake(f, false);
-		}
 
-		// ---- shapes ----
-		MatrixStack ms = ctx.getMatrices();
-		ms.push();
-		ms.translate(tx, ty, 0f);
-		ms.scale(ts, ts, 1f);
+		class_4587 ms = ctx.method_51448();
 
+		// ---- 1) window + header ----
+		ms.method_22903();
+		ms.method_46416(tx, ty, 0f);
+		ms.method_22905(ts, ts, 1f);
 		UiDraw.Gfx.begin(ctx, ts);
-		UiDraw.Gfx.shadow(0, 10, W, H, WRAD, 30, fa(0x99000000));
-		UiDraw.Gfx.rr(0, 0, W, H, WRAD, fa(alpha(0xFF0D0F13, menuOpacity)));
-		UiDraw.Gfx.stroke(0, 0, W, H, WRAD, 1f, fa(0x26FFFFFF));
-
-		for (Flake f : flakes) {
-			float tw2 = 0.75f + 0.25f * (float) Math.sin(time * 1.6f + f.phase);
-			int col = fa(alpha(0xFFCFE6FF, f.alpha * tw2));
-			if (f.size > 4f) {
-				UiDraw.Gfx.shadow(f.x - 1, f.y - 1, 2, 2, 1, f.size * 1.6f, fa(alpha(0xFF5C9BFF, 0.10f * f.alpha * 2f)));
-			}
-			UiDraw.Gfx.snowflake(f.x, f.y, f.size, f.rot, col);
-		}
-
-		UiDraw.Gfx.rr(SB, 14, 1, H - 28, 0.5f, fa(0x14FFFFFF));
-
-		// sidebar
-		UiDraw.Gfx.rrGrad(12, 12, 28, 28, 9, fa(C1), fa(C2), 3);
-		UiDraw.Gfx.snowflake(26, 26, 7f, 0.2f, fa(WHITE));
-		for (int slot = 0; slot < 4; slot++) {
-			int i = CAT_ORDER[slot];
-			float cy = 64 + slot * 26;
-			if (catOn[i] > 0.01f) {
-				UiDraw.Gfx.rrGrad(8, cy, SB - 16, 22, 9, fa(alpha(C1, catOn[i])), fa(alpha(C2, catOn[i])), 1);
-			}
-			int ic = fa(lerp(MUTED, WHITE, catOn[i]));
-			if (i == 0) {
-				UiDraw.Gfx.ringCircle(22, cy + 11, 5.2f, 1.2f, ic);
-				for (int a = 0; a < 4; a++) {
-					float ca = (float) Math.cos(a * Math.PI / 2), sa2 = (float) Math.sin(a * Math.PI / 2);
-					UiDraw.Gfx.line(22 + ca * 2.5f, cy + 11 + sa2 * 2.5f, 22 + ca * 7.2f, cy + 11 + sa2 * 7.2f, 1.1f, ic);
-				}
-			} else if (i == 1) {
-				UiDraw.Gfx.stroke(15, cy + 7, 14, 8, 4, 1.2f, ic);
-				UiDraw.Gfx.circle(22, cy + 11, 1.9f, ic);
-			} else if (i == CAT_UTILS) {
-				for (int r = 0; r < 3; r++) {
-					UiDraw.Gfx.line(15, cy + 6.5f + r * 4.5f, 29, cy + 6.5f + r * 4.5f, 1.2f, ic);
-					UiDraw.Gfx.circle(17.5f + ((r * 5) % 9), cy + 6.5f + r * 4.5f, 1.9f, ic);
-				}
-			} else {
-				UiDraw.Gfx.ringCircle(22, cy + 11, 3.2f, 1.5f, ic);
-				for (int a = 0; a < 8; a++) {
-					float ca = (float) Math.cos(a * Math.PI / 4), sa2 = (float) Math.sin(a * Math.PI / 4);
-					UiDraw.Gfx.line(22 + ca * 3.8f, cy + 11 + sa2 * 3.8f, 22 + ca * 5.8f, cy + 11 + sa2 * 5.8f, 1.7f, ic);
-				}
-			}
-		}
-		if (exitHover > 0.02f) {
-			UiDraw.Gfx.rr(8, H - 36, SB - 16, 26, 9, fa(alpha(0x14FFFFFF, exitHover * 2f)));
-		}
-		{
-			int ec = fa(lerp(MUTED, WHITE, exitHover));
-			UiDraw.Gfx.ringCircle(22, H - 23, 5f, 1.2f, ec);
-			UiDraw.Gfx.line(22, H - 29, 22, H - 23, 1.4f, ec);
-		}
-
-		drawSnowDrifts();
-
-		if (view == VIEW_LIST) {
-			drawSearchShapes(ctx, time);
-			for (Module m : modules) {
-				if (m.visible) drawModuleShapes(m, cf, time);
-			}
-			if (!sliders.isEmpty()) drawSettingsShapes(cf, lmx, lmy);
-		} else {
-			drawSettingsShapes(cf, lmx, lmy);
-		}
-
-		drawSantaHat(time);
-
-		for (Spark sp : sparks) {
-			float a = 1f - sp.age / sp.life;
-			UiDraw.Gfx.snowflake(sp.x, sp.y, sp.size * (0.6f + 0.4f * a), sp.age * 2f, fa(alpha(0xFFFFFFFF, a)));
-		}
+		UiDraw.Gfx.shadow(0, 10, W, H, WRAD, 28, fa(0x99000000));
+		UiDraw.Gfx.rr(0, 0, W, H, WRAD, fa(alpha(BG, menuOpacity)));
+		UiDraw.Gfx.stroke(0, 0, W, H, WRAD, 1f, fa(0x1FFFFFFF));
+		drawLogo(22f, 20f);
+		drawHeaderIcons();
+		if (view != VIEW_LIST) drawBackButton();
 		UiDraw.Gfx.end();
 
-		// ---- text ----
-		txt(ctx, "Playboi Carti", 46, 14, 0.85f, TEXT);
-		txt(ctx, "Client", 46, 26, 0.7f, MUTED);
-		txt(ctx, "Основные", 14, 50, 0.68f, MUTED);
-		for (int slot = 0; slot < 4; slot++) {
-			int ci = CAT_ORDER[slot];
-			txt(ctx, ci == CAT_UTILS ? "Utilities" : CAT_NAMES[ci], 36, 64 + slot * 26 + 6.5f, 0.9f, lerp(MUTED, WHITE, catOn[ci]));
-		}
-		txt(ctx, "Выйти", 36, H - 36 + 8.5f, 0.9f, lerp(MUTED, WHITE, exitHover));
-
-		if (view == VIEW_LIST) {
+		if (view != VIEW_LIST) {
+			txt(ctx, viewTitle, PAD + 24, 20f - 4f, 0.95f, TXT);
+		} else if (searchFocus || !query.isEmpty()) {
 			String shown = query.isEmpty() ? "Поиск" : query;
-			int sc = query.isEmpty() ? MUTED : TEXT;
-			txt(ctx, shown, CX + 28, 12 + 8.5f, 0.9f, sc);
+			txt(ctx, shown, 44f, 20f - 3.4f, TXT_SCALE, query.isEmpty() ? DIM2 : TXT);
 			if (searchFocus && ((int) (time * 2f) % 2 == 0)) {
-				txt(ctx, "|", CX + 28 + (query.isEmpty() ? 0 : tw(query, 0.9f) + 1f), 12 + 7.5f, 0.95f, TEXT);
+				txt(ctx, "|", 44f + (query.isEmpty() ? 0f : tw(query, TXT_SCALE) + 1f), 20f - 4f, 0.95f, TXT);
 			}
-			for (Module m : modules) {
-				if (m.visible) drawModuleText(ctx, m, cf);
-			}
-			if (!sliders.isEmpty()) drawSettingsText(ctx, cf);
-			String hint = listening != null ? "Нажми клавишу  (Backspace - убрать, Esc - отмена)" : "ПКМ по функции - назначить клавишу";
-			txt(ctx, hint, CX + 2, H - 10.5f, 0.62f, alpha(listening != null ? 0xFFFFD84A : MUTED, 0.85f));
 		} else {
-			drawSettingsText(ctx, cf);
-		}
-
-		ms.pop();
-	}
-
-	private static boolean inRect(double mx, double my, float x, float y, float w, float h) {
-		return mx >= x && mx < x + w && my >= y && my < y + h;
-	}
-
-	private float gearX(Module m) {
-		return m.x + 8 + tw(m.name, 0.95f) + 11;
-	}
-
-	private float gearY(Module m) {
-		return m.y + 13;
-	}
-
-	private void drawSearchShapes(DrawContext ctx, float time) {
-		UiDraw.Gfx.rr(CX, 12, CW, 26, 9, fa(CARD_OFF));
-		UiDraw.Gfx.stroke(CX, 12, CW, 26, 9, 1f, fa(searchFocus ? 0x55FFFFFF : BORDER));
-		UiDraw.Gfx.ringCircle(CX + 15, 24.5f, 4.2f, 1.2f, fa(MUTED));
-		UiDraw.Gfx.line(CX + 18.2f, 27.7f, CX + 21.5f, 31f, 1.3f, fa(MUTED));
-	}
-
-	private void drawModuleShapes(Module m, float cf, float time) {
-		float pop = (m.rip >= 0f) ? (float) Math.sin(m.rip * Math.PI) * 1.6f : 0f;
-		float x = m.x - pop, y = m.y - pop, w = m.w + pop * 2, h = m.h + pop * 2;
-		int oldBorder = fa(alpha(BORDER, cf));
-
-		UiDraw.Gfx.rr(x, y, w, h, 10, fa(alpha(CARD_OFF, cf)));
-		UiDraw.Gfx.stroke(x, y, w, h, 10, 1f, oldBorder);
-
-		if (m.on > 0.01f) {
-			float wipe = h + (w - h) * (1f - (float) Math.pow(1f - Math.min(1f, m.on), 3));
-			UiDraw.Gfx.shadow(x, y + 3, w, h, 10, 12, fa(alpha(0xFF7A5CF0, 0.34f * m.on * cf)));
-			UiDraw.Gfx.fill(x, y, wipe, h, 10, fa(C1), fa(C2), 1, x, y, w, h);
-		}
-		if (m.hover > 0.02f) {
-			UiDraw.Gfx.rr(x, y, w, h, 10, fa(alpha(0x14FFFFFF, m.hover)));
-		}
-		if (m.gearView >= 0) {
-			float gx = gearX(m), gy = gearY(m);
-			int gc = fa(lerp(lerp(MUTED, 0xCCFFFFFF, m.on), WHITE, m.gearHover));
-			UiDraw.Gfx.ringCircle(gx, gy, 3.1f, 1.5f, gc);
-			for (int a = 0; a < 8; a++) {
-				float ca = (float) Math.cos(a * Math.PI / 4), sa = (float) Math.sin(a * Math.PI / 4);
-				UiDraw.Gfx.line(gx + ca * 3.6f, gy + sa * 3.6f, gx + ca * 5.4f, gy + sa * 5.4f, 1.7f, gc);
+			for (int s = 0; s < TAB_ORDER.length; s++) {
+				int ci = TAB_ORDER[s];
+				txt(ctx, CAT_NAMES[ci], tabX(s), 20f - 3.4f, TXT_SCALE, lerp(DIM, TXT, catOn[ci]));
 			}
 		}
+		ms.method_22909();
+
+		// ---- 2) scrolling content, clipped under the header ----
+		// scissor is set while the matrix is still the identity, so absolute GUI coordinates are right
+		int sx1 = (int) Math.floor(tx), sy1 = (int) Math.floor(ty + VIEW_TOP * ts);
+		int sx2 = (int) Math.ceil(tx + W * ts), sy2 = (int) Math.ceil(ty + H * ts);
+		ctx.method_44379(sx1, sy1, sx2, sy2);
+		ms.method_22903();
+		ms.method_46416(tx, ty, 0f);
+		ms.method_22905(ts, ts, 1f);
+
+		UiDraw.Gfx.begin(ctx, ts);
+		for (Module m : modules) {
+			if (m.visible && m.y + m.h > VIEW_TOP - 2 && m.y < H + 2) drawModuleShapes(m, cf);
+		}
+		drawSettingsShapes(cf);
+		UiDraw.Gfx.end();
+
+		for (Module m : modules) {
+			if (m.visible && m.y + m.h > VIEW_TOP - 2 && m.y < H + 2) drawModuleText(ctx, m, cf);
+		}
+		drawSettingsText(ctx, cf);
+		ms.method_22909();
+		ctx.method_44380();
+
+		// ---- 3) dock + tooltip ----
+		ms.method_22903();
+		ms.method_46416(tx, ty, 0f);
+		ms.method_22905(ts, ts, 1f);
+		UiDraw.Gfx.begin(ctx, ts);
+		drawDock();
+		String[] tip = null;
+		float tipW = 0f, tipX = 0f, tipY = 0f;
+		if (live && hoverMod != null && view == VIEW_LIST && (now - hoverSince) > 350_000_000L && listening == null) {
+			tip = hoverMod.desc.split("\n");
+			for (String l : tip) tipW = Math.max(tipW, tw(l, 0.72f));
+			tipW += 14f;
+			float tipH = tip.length * 9f + 7f;
+			tipX = (float) Math.min(W - tipW - 4f, lmx + 10f);
+			tipY = (float) Math.min(H - tipH - 4f, lmy + 12f);
+			UiDraw.Gfx.shadow(tipX, tipY + 2, tipW, tipH, 4, 8, fa(0x80000000));
+			UiDraw.Gfx.rr(tipX, tipY, tipW, tipH, 4, fa(0xFF1B1B2B));
+			UiDraw.Gfx.stroke(tipX, tipY, tipW, tipH, 4, 1f, fa(0x26FFFFFF));
+		}
+		UiDraw.Gfx.end();
+		if (tip != null) {
+			for (int i = 0; i < tip.length; i++) txt(ctx, tip[i], tipX + 7f, tipY + 4f + i * 9f, 0.72f, 0xFFC9C9D8);
+		}
+		ms.method_22909();
 	}
 
-	private void drawModuleText(DrawContext ctx, Module m, float cf) {
-		int nameCol = lerp(TEXT, WHITE, m.on);
-		txt(ctx, m.name, m.x + 9, m.y + (tight ? 4.5f : compact ? 5f : 8f), 0.95f, alpha(nameCol, cf));
+	// ---------- drawing pieces ----------
+
+	/** Small pulse line used as the logo. */
+	private void drawLogo(float cx, float cy) {
+		float[][] pts = { { -8, 0 }, { -4, 0 }, { -2, -6 }, { 1, 6 }, { 3.5f, -2 }, { 5, 0 }, { 8, 0 } };
+		int c = fa(ACC2);
+		for (int i = 0; i + 1 < pts.length; i++) {
+			UiDraw.Gfx.line(cx + pts[i][0], cy + pts[i][1], cx + pts[i + 1][0], cy + pts[i + 1][1], 1.5f, c);
+		}
+	}
+
+	private void drawGear(float cx, float cy, float r, float lw, int c) {
+		UiDraw.Gfx.ringCircle(cx, cy, r, lw, c);
+		for (int a = 0; a < 8; a++) {
+			float ca = (float) Math.cos(a * Math.PI / 4), sa = (float) Math.sin(a * Math.PI / 4);
+			UiDraw.Gfx.line(cx + ca * (r + 0.5f), cy + sa * (r + 0.5f), cx + ca * (r + 2.2f), cy + sa * (r + 2.2f), lw + 0.4f, c);
+		}
+	}
+
+	private void drawHeaderIcons() {
+		// search
+		int sc = fa(lerp(DIM2, TXT, Math.max(searchHover, searchFocus ? 1f : 0f)));
+		UiDraw.Gfx.ringCircle(329f, 19.5f, 3.6f, 1.1f, sc);
+		UiDraw.Gfx.line(331.6f, 22.1f, 334f, 24.5f, 1.2f, sc);
+		// settings
+		int gc = fa(lerp(DIM2, TXT, Math.max(gearHover, cat == CAT_SETTINGS && view == VIEW_LIST && query.isEmpty() ? 1f : 0f)));
+		drawGear(348f, 20f, 2.8f, 1.3f, gc);
+		// avatar with an online dot
+		UiDraw.Gfx.circle(380f, 20f, 9f, fa(0xFFE9E9F2));
+		UiDraw.Gfx.circle(380f, 17.5f, 3.2f, fa(0xFF2A2A3A));
+		UiDraw.Gfx.rr(375f, 21.5f, 10f, 6f, 3f, fa(0xFF2A2A3A));
+		UiDraw.Gfx.circle(386.5f, 26.5f, 3.1f, fa(BG));
+		UiDraw.Gfx.circle(386.5f, 26.5f, 2.2f, fa(GREEN));
+	}
+
+	private void drawBackButton() {
+		float cx = PAD + 9f, cy = 20f;
+		UiDraw.Gfx.circle(cx, cy, 10f, fa(alpha(CARD, 1f)));
+		UiDraw.Gfx.ringCircle(cx, cy, 10f, 1f, fa(LINE));
+		int bc = fa(lerp(DIM2, TXT, backHover));
+		UiDraw.Gfx.line(cx + 1.6f, cy - 4f, cx - 2.2f, cy, 1.4f, bc);
+		UiDraw.Gfx.line(cx - 2.2f, cy, cx + 1.6f, cy + 4f, 1.4f, bc);
+	}
+
+	/** One row card with the switch on the right. */
+	private void drawCard(float x, float y, float w, float h, float hover, float cf) {
+		UiDraw.Gfx.rr(x, y, w, h, 4f, fa(alpha(CARD, cf * (0.45f + 0.55f * menuOpacity))));
+		UiDraw.Gfx.stroke(x, y, w, h, 4f, 1f, fa(alpha(LINE, cf)));
+		if (hover > 0.02f) UiDraw.Gfx.rr(x, y, w, h, 4f, fa(alpha(0x0DFFFFFF, hover)));
+	}
+
+	private void drawSwitch(float x, float y, float w, float h, float on, float cf) {
+		float sx = x + w - 10f - 17f, sy = y + (h - 9f) / 2f;
+		UiDraw.Gfx.rr(sx, sy, 17f, 9f, 4.5f, fa(alpha(lerp(OFF_TRACK, ACC, on), cf)));
+		if (on > 0.02f) UiDraw.Gfx.shadow(sx, sy + 1.5f, 17f, 9f, 4.5f, 6f, fa(alpha(ACC, 0.30f * on * cf)));
+		float kx = sx + 4.5f + 8f * on;
+		UiDraw.Gfx.circle(kx, sy + 4.5f, 3.3f, fa(alpha(lerp(OFF_KNOB, 0xFFFFFFFF, on), cf)));
+	}
+
+	private void drawDots(float cx, float cy, int color) {
+		for (int i = -1; i <= 1; i++) UiDraw.Gfx.circle(cx + i * 3f, cy, 0.95f, color);
+	}
+
+	private void drawModuleShapes(Module m, float cf) {
+		drawCard(m.x, m.y, m.w, m.h, m.hover, cf);
+		drawSwitch(m.x, m.y, m.w, m.h, m.on, cf);
+		int dc = m.gearView >= 0
+				? lerp(lerp(DIM2, 0xFFC9C9D8, m.on), 0xFFFFFFFF, m.dotsHover)
+				: lerp(0xFF3A3A4A, DIM2, m.on);
+		drawDots(m.dotsX(), m.y + m.h / 2f, fa(alpha(dc, cf)));
+	}
+
+	private void drawModuleText(class_332 ctx, Module m, float cf) {
+		int nameCol = lerp(lerp(DIM, TXT, m.on), TXT, m.hover * 0.45f);
+		txt(ctx, m.name, m.x + 10f, m.y + (m.h - 8f * TXT_SCALE) / 2f, TXT_SCALE, alpha(nameCol, cf));
 		Integer bk = PlayerGlowClient.binds.get(m.name);
 		if (m == listening || (bk != null && bk > 0)) {
 			String lab = m == listening ? "..." : "[" + PlayerGlowClient.keyLabel(bk) + "]";
-			float lw = tw(lab, 0.72f);
-			txt(ctx, lab, m.x + m.w - 8 - lw, m.y + (compact ? 6f : 9f), 0.72f,
-					alpha(m == listening ? 0xFFFFD84A : lerp(MUTED, 0xFFE6E0FF, m.on), cf));
-		}
-		int dcol = lerp(MUTED, 0xDDFFFFFF, m.on);
-		String[] lines = m.desc.split("\n");
-		for (int i = 0; i < lines.length; i++) {
-			txt(ctx, lines[i], m.x + 9, m.y + (tight ? 14f : compact ? 15.5f : 22f) + i * (tight ? 8.2f : compact ? 8.5f : 9f), 0.72f, alpha(dcol, cf));
+			float lw = tw(lab, 0.7f);
+			txt(ctx, lab, m.dotsX() - 9f - lw, m.y + (m.h - 8f * 0.7f) / 2f, 0.7f,
+					alpha(m == listening ? 0xFFFFD84A : lerp(DIM, DIM2, m.on), cf));
 		}
 	}
 
-	private void drawSettingsShapes(float cf, double lmx, double lmy) {
-		if (view != VIEW_LIST) {
-			UiDraw.Gfx.circle(CX + 11, 25, 11, fa(alpha(CARD_OFF, 1f + backHover)));
-			UiDraw.Gfx.ringCircle(CX + 11, 25, 11, 1f, fa(BORDER));
-			int bc = fa(lerp(MUTED, WHITE, backHover));
-			UiDraw.Gfx.line(CX + 12.5f, 20.5f, CX + 8.5f, 25f, 1.5f, bc);
-			UiDraw.Gfx.line(CX + 8.5f, 25f, CX + 12.5f, 29.5f, 1.5f, bc);
-		}
-
+	private void drawSettingsShapes(float cf) {
 		for (Toggle t : toggles) {
-			UiDraw.Gfx.rr(t.x, t.y, t.w, t.h, 9, fa(alpha(CARD_OFF, cf)));
-			UiDraw.Gfx.stroke(t.x, t.y, t.w, t.h, 9, 1f, fa(alpha(BORDER, cf)));
-			if (t.hover > 0.02f) UiDraw.Gfx.rr(t.x, t.y, t.w, t.h, 9, fa(alpha(0x10FFFFFF, t.hover)));
-			float sx = t.x + t.w - 38, sy = t.y + (t.h - 14) / 2f;
-			UiDraw.Gfx.rr(sx, sy, 28, 14, 7, fa(alpha(TRACK, cf)));
-			if (t.on > 0.01f) {
-				UiDraw.Gfx.fill(sx, sy, 28, 14, 7, fa(alpha(C1, t.on * cf)), fa(alpha(C2, t.on * cf)), 1, sx, sy, 28, 14);
-			}
-			float kx = sx + 7 + 14 * t.on;
-			UiDraw.Gfx.shadow(kx - 4.5f, sy + 3, 9, 9, 4.5f, 4, fa(alpha(0xFF000000, 0.35f * cf)));
-			UiDraw.Gfx.circle(kx, sy + 7, 5, fa(alpha(WHITE, cf)));
+			drawCard(t.x, t.y, t.w, t.h, t.hover, cf);
+			drawSwitch(t.x, t.y, t.w, t.h, t.on, cf);
 		}
 		if (swatches != null) {
 			Swatches sw = swatches;
-			UiDraw.Gfx.rr(sw.x, sw.y, sw.w, sw.h, 9, fa(alpha(CARD_OFF, cf)));
-			UiDraw.Gfx.stroke(sw.x, sw.y, sw.w, sw.h, 9, 1f, fa(alpha(BORDER, cf)));
+			drawCard(sw.x, sw.y, sw.w, sw.h, 0f, cf);
 			int cur = sw.get.getAsInt();
 			for (int i = 0; i < UiDraw.PALETTE.length; i++) {
 				float cx = sw.cellX(i), cy = sw.y + sw.h / 2f;
 				int rgb = UiDraw.PALETTE[i];
-				UiDraw.Gfx.circle(cx, cy, 7, fa(alpha(0xFF000000 | rgb, cf)));
-				if (rgb == cur) UiDraw.Gfx.ringCircle(cx, cy, 9.2f, 1.4f, fa(alpha(WHITE, cf)));
+				UiDraw.Gfx.circle(cx, cy, 6, fa(alpha(0xFF000000 | rgb, cf)));
+				if (rgb == cur) UiDraw.Gfx.ringCircle(cx, cy, 8.2f, 1.2f, fa(alpha(0xFFFFFFFF, cf)));
 			}
 		}
 		for (Slider s : sliders) {
-			UiDraw.Gfx.rr(s.x, s.y, s.w, s.h, 9, fa(alpha(CARD_OFF, cf)));
-			UiDraw.Gfx.stroke(s.x, s.y, s.w, s.h, 9, 1f, fa(alpha(BORDER, cf)));
-			if (s.hover > 0.02f) UiDraw.Gfx.rr(s.x, s.y, s.w, s.h, 9, fa(alpha(0x0CFFFFFF, s.hover)));
+			drawCard(s.x, s.y, s.w, s.h, s.hover * 0.6f, cf);
 			double v = s.get.getAsDouble();
 			float frac = (float) Math.max(0.0, Math.min(1.0, (v - s.min) / (s.max - s.min)));
-			float tx0 = s.trackX(), tw0 = s.trackW(), ty0 = s.y + 24;
+			float tx0 = s.trackX(), tw0 = s.trackW(), ty0 = s.y + 22f;
 			if (s.rainbow) {
-				UiDraw.Gfx.rainbow(tx0, ty0, tw0, 4);
+				UiDraw.Gfx.rainbow(tx0, ty0, tw0, 3);
 			} else {
-				UiDraw.Gfx.rr(tx0, ty0, tw0, 4, 2, fa(alpha(TRACK, cf)));
-				if (tw0 * frac > 3f) {
-					UiDraw.Gfx.fill(tx0, ty0, tw0 * frac, 4, 2, fa(C1), fa(C2), 1, tx0, ty0, tw0, 4);
+				UiDraw.Gfx.rr(tx0, ty0, tw0, 3, 1.5f, fa(alpha(OFF_TRACK, cf)));
+				if (tw0 * frac > 2f) {
+					UiDraw.Gfx.fill(tx0, ty0, tw0 * frac, 3, 1.5f, fa(ACC), fa(ACC2), 1, tx0, ty0, tw0, 3);
 				}
 			}
 			float kx = tx0 + tw0 * frac;
-			UiDraw.Gfx.shadow(kx - 5, ty0 + 1, 10, 10, 5, 5, fa(alpha(0xFF000000, 0.4f * cf)));
-			UiDraw.Gfx.circle(kx, ty0 + 2, 5.6f, fa(alpha(WHITE, cf)));
+			UiDraw.Gfx.shadow(kx - 4, ty0, 8, 8, 4, 4, fa(alpha(0xFF000000, 0.4f * cf)));
+			UiDraw.Gfx.circle(kx, ty0 + 1.5f, 4f, fa(alpha(0xFFFFFFFF, cf)));
 		}
 	}
 
-	private void drawSettingsText(DrawContext ctx, float cf) {
-		if (view != VIEW_LIST) txt(ctx, viewTitle, CX + 30, 19.5f, 1.1f, TEXT);
+	private void drawSettingsText(class_332 ctx, float cf) {
 		for (Toggle t : toggles) {
-			txt(ctx, t.label, t.x + 11, t.y + 8.5f, 0.9f, alpha(lerp(MUTED, WHITE, 0.4f + 0.6f * t.on), cf));
+			txt(ctx, t.label, t.x + 10f, t.y + (t.h - 8f * TXT_SCALE) / 2f, TXT_SCALE, alpha(lerp(DIM, TXT, t.on), cf));
 		}
 		for (Slider s : sliders) {
-			txt(ctx, s.label, s.x + 12, s.y + 8, 0.9f, alpha(TEXT, cf));
+			txt(ctx, s.label, s.x + 12, s.y + 7f, TXT_SCALE, alpha(TXT, cf));
 			String val = String.format(s.fmt, s.get.getAsDouble());
-			txt(ctx, val, s.x + s.w - 12 - tw(val, 0.9f), s.y + 8, 0.9f, alpha(MUTED, cf));
+			txt(ctx, val, s.x + s.w - 12 - tw(val, TXT_SCALE), s.y + 7f, TXT_SCALE, alpha(DIM2, cf));
+		}
+	}
+
+	private void drawDock() {
+		UiDraw.Gfx.shadow(DX, DY + 4, DW, DH, 8, 14, fa(0x88000000));
+		UiDraw.Gfx.rr(DX, DY, DW, DH, 7, fa(0xFF121220));
+		UiDraw.Gfx.stroke(DX, DY, DW, DH, 7, 1f, fa(0x1FFFFFFF));
+		for (int i = 0; i < 3; i++) {
+			float cx = dockCx(i), cy = dockCy();
+			float on = i < 2 ? dockOn[i] : 0f;
+			if (on > 0.01f) {
+				UiDraw.Gfx.shadow(cx - 8, cy - 6, 16, 16, 4, 8, fa(alpha(ACC, 0.45f * on)));
+				UiDraw.Gfx.rrGrad(cx - 8, cy - 8, 16, 16, 4, fa(alpha(ACC, on)), fa(alpha(ACC2, on)), 3);
+			} else if (dockHover[i] > 0.02f) {
+				UiDraw.Gfx.rr(cx - 8, cy - 8, 16, 16, 4, fa(alpha(0x14FFFFFF, dockHover[i])));
+			}
+			int ic = fa(lerp(lerp(DIM2, TXT, dockHover[i]), 0xFFFFFFFF, on));
+			if (i == 0) {
+				// sliders icon
+				UiDraw.Gfx.line(cx - 4f, cy - 2.5f, cx + 4f, cy - 2.5f, 1.1f, ic);
+				UiDraw.Gfx.circle(cx + 1.8f, cy - 2.5f, 1.7f, ic);
+				UiDraw.Gfx.line(cx - 4f, cy + 2.5f, cx + 4f, cy + 2.5f, 1.1f, ic);
+				UiDraw.Gfx.circle(cx - 1.8f, cy + 2.5f, 1.7f, ic);
+			} else if (i == 1) {
+				drawGear(cx, cy, 2.6f, 1.3f, ic);
+			} else {
+				UiDraw.Gfx.ringCircle(cx, cy + 0.6f, 4f, 1.1f, ic);
+				UiDraw.Gfx.line(cx, cy - 4.6f, cx, cy - 0.6f, 1.3f, ic);
+			}
 		}
 	}
 
@@ -845,89 +836,108 @@ public class PlayerGlowScreen extends Screen {
 		s.set.accept(v);
 	}
 
-	private void spawnSparks(float cx, float cy) {
-		for (int i = 0; i < 9; i++) {
-			Spark sp = new Spark();
-			double a = rnd.nextDouble() * Math.PI * 2;
-			float sp0 = 18f + rnd.nextFloat() * 30f;
-			sp.x = cx;
-			sp.y = cy;
-			sp.vx = (float) Math.cos(a) * sp0;
-			sp.vy = (float) Math.sin(a) * sp0;
-			sp.age = 0f;
-			sp.life = 0.6f + rnd.nextFloat() * 0.4f;
-			sp.size = 2f + rnd.nextFloat() * 2f;
-			sparks.add(sp);
+	@Override
+	public boolean method_25401(double mouseX, double mouseY, double horizontalAmount, double verticalAmount) {
+		if (closing) return true;
+		if (view == VIEW_LIST && maxScroll > 0f) {
+			scrollTarget = Math.max(0f, Math.min(maxScroll, scrollTarget - (float) verticalAmount * 24f));
+			return true;
 		}
+		return super.method_25401(mouseX, mouseY, horizontalAmount, verticalAmount);
 	}
 
 	@Override
-	public boolean mouseClicked(double mouseX, double mouseY, int button) {
+	public boolean method_25402(double mouseX, double mouseY, int button) {
 		if (closing) return true;
 		double lmx = (mouseX - tx) / ts, lmy = (mouseY - ty) / ts;
 
-		if (lmx < 0 || lmy < 0 || lmx >= W || lmy >= H) {
-			return super.mouseClicked(mouseX, mouseY, button);
+		boolean inWindow = lmx >= 0 && lmy >= 0 && lmx < W && lmy < H;
+		if (!inWindow && !inDock(lmx, lmy)) {
+			return super.method_25402(mouseX, mouseY, button);
 		}
 		if (button != 0 && button != 1) return true;
 		Module wasListening = listening;
 		listening = null;
 
-		if (inRect(lmx, lmy, 8, H - 36, SB - 16, 26)) {
-			this.close();
+		// dock
+		int di = dockIndexAt(lmx, lmy);
+		if (button == 0 && di >= 0) {
+			if (di == 0) {
+				view = VIEW_LIST;
+				setCat(lastModCat);
+			} else if (di == 1) {
+				view = VIEW_LIST;
+				setCat(CAT_SETTINGS);
+			} else {
+				this.method_25419();
+			}
 			return true;
 		}
-		for (int slot = 0; slot < 4; slot++) {
-			if (button == 0 && inRect(lmx, lmy, 8, 64 + slot * 26, SB - 16, 22)) {
+		if (inDock(lmx, lmy)) return true;
+
+		// header
+		if (button == 0 && lmy < VIEW_TOP) {
+			if (Math.hypot(lmx - 330, lmy - 20) <= 9) {
 				view = VIEW_LIST;
-				setCat(CAT_ORDER[slot]);
+				searchFocus = !searchFocus;
+				if (!searchFocus) {
+					query = "";
+					layout();
+				}
+				return true;
+			}
+			if (Math.hypot(lmx - 348, lmy - 20) <= 9) {
+				view = VIEW_LIST;
+				setCat(CAT_SETTINGS);
+				return true;
+			}
+			if (view != VIEW_LIST) {
+				if (Math.hypot(lmx - (PAD + 9), lmy - 20) <= 11) {
+					goBackToList();
+					return true;
+				}
+			} else if (!searchFocus && query.isEmpty()) {
+				for (int s = 0; s < TAB_ORDER.length; s++) {
+					float x0 = tabX(s);
+					if (inRect(lmx, lmy, x0 - 6, 8, tw(CAT_NAMES[TAB_ORDER[s]], TXT_SCALE) + 12, 24)) {
+						setCat(TAB_ORDER[s]);
+						return true;
+					}
+				}
+			} else if (inRect(lmx, lmy, 40, 8, 280, 24)) {
+				searchFocus = true;
 				return true;
 			}
 		}
 
-		if (view == VIEW_LIST) {
-			if (inRect(lmx, lmy, CX, 12, CW, 26)) {
-				searchFocus = true;
-				return true;
-			}
-			searchFocus = false;
-			if (button == 0) {
-				for (Slider sl : sliders) {
-					if (sl.contains(lmx, lmy)) {
-						dragSlider = sl;
-						updateSlider(sl, lmx);
+		if (lmy >= VIEW_TOP) {
+			if (view == VIEW_LIST) {
+				if (button == 0) {
+					for (Slider sl : sliders) {
+						if (sl.contains(lmx, lmy)) {
+							dragSlider = sl;
+							updateSlider(sl, lmx);
+							return true;
+						}
+					}
+				}
+				for (Module m : modules) {
+					if (!m.visible || !m.contains(lmx, lmy)) continue;
+					boolean onDots = m.gearView >= 0 && inRect(lmx, lmy, m.dotsX() - 8f, m.y, 16f, m.h);
+					if (button == 1) {
+						// right click = bind a hotkey to this function
+						if (wasListening != m) listening = m;
 						return true;
 					}
-				}
-			}
-			for (Module m : modules) {
-				if (!m.visible || !m.contains(lmx, lmy)) continue;
-				boolean onGear = m.gearView >= 0 && Math.hypot(lmx - gearX(m), lmy - gearY(m)) <= 9;
-				if (button == 1) {
-					// right click = bind a hotkey to this function
-					if (wasListening != m) listening = m;
-					return true;
-				}
-				if (button == 0 && onGear) {
-					setView(m.gearView);
-					return true;
-				}
-				if (button == 0) {
+					if (onDots) {
+						setView(m.gearView);
+						return true;
+					}
 					boolean now = !m.get.getAsBoolean();
 					m.set.accept(now);
-					if (now) {
-						m.rip = 0f;
-						spawnSparks(m.x + m.w / 2f, m.y + m.h / 2f);
-					}
 					return true;
 				}
-			}
-		} else {
-			if (button == 0 && Math.hypot(lmx - (CX + 11), lmy - 25) <= 12) {
-				setView(VIEW_LIST);
-				return true;
-			}
-			if (button == 0) {
+			} else if (button == 0) {
 				for (Toggle t : toggles) {
 					if (t.contains(lmx, lmy)) {
 						t.set.accept(!t.get.getAsBoolean());
@@ -959,45 +969,46 @@ public class PlayerGlowScreen extends Screen {
 	}
 
 	@Override
-	public boolean mouseDragged(double mouseX, double mouseY, int button, double deltaX, double deltaY) {
+	public boolean method_25403(double mouseX, double mouseY, int button, double deltaX, double deltaY) {
 		if (button == 0) {
 			if (dragSlider != null) {
 				updateSlider(dragSlider, (mouseX - tx) / ts);
 				return true;
 			}
 			if (movingWindow) {
-				offX = Math.max(-this.width * 0.6f, Math.min(this.width * 0.6f, offX + (float) deltaX));
-				offY = Math.max(-this.height * 0.6f, Math.min(this.height * 0.6f, offY + (float) deltaY));
+				offX = Math.max(-this.field_22789 * 0.6f, Math.min(this.field_22789 * 0.6f, offX + (float) deltaX));
+				offY = Math.max(-this.field_22790 * 0.6f, Math.min(this.field_22790 * 0.6f, offY + (float) deltaY));
 				return true;
 			}
 		}
-		return super.mouseDragged(mouseX, mouseY, button, deltaX, deltaY);
+		return super.method_25403(mouseX, mouseY, button, deltaX, deltaY);
 	}
 
 	@Override
-	public boolean mouseReleased(double mouseX, double mouseY, int button) {
+	public boolean method_25406(double mouseX, double mouseY, int button) {
 		if (button == 0) {
 			dragSlider = null;
 			movingWindow = false;
 			menuScale = pendingScale;
 			PlayerGlowClient.saveConfig();
 		}
-		return super.mouseReleased(mouseX, mouseY, button);
+		return super.method_25406(mouseX, mouseY, button);
 	}
 
 	@Override
-	public boolean charTyped(char chr, int modifiers) {
+	public boolean method_25400(char chr, int modifiers) {
 		if (searchFocus && view == VIEW_LIST && chr >= 32 && query.length() < 18) {
 			query += chr;
 			contentStart = System.nanoTime();
+			scrollTarget = 0f;
 			layout();
 			return true;
 		}
-		return super.charTyped(chr, modifiers);
+		return super.method_25400(chr, modifiers);
 	}
 
 	@Override
-	public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
+	public boolean method_25404(int keyCode, int scanCode, int modifiers) {
 		if (listening != null) {
 			if (keyCode == GLFW.GLFW_KEY_ESCAPE) {
 				listening = null;
@@ -1025,17 +1036,17 @@ public class PlayerGlowScreen extends Screen {
 				return true;
 			}
 		}
-		return super.keyPressed(keyCode, scanCode, modifiers);
+		return super.method_25404(keyCode, scanCode, modifiers);
 	}
 
 	@Override
-	public void removed() {
+	public void method_25432() {
 		PlayerGlowClient.saveConfig();
-		super.removed();
+		super.method_25432();
 	}
 
 	@Override
-	public boolean shouldPause() {
+	public boolean method_25421() {
 		return false;
 	}
 }
