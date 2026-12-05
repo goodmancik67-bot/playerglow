@@ -1,20 +1,20 @@
 package com.example.playerglow;
 
 import com.mojang.blaze3d.systems.RenderSystem;
-import net.minecraft.class_10142;
-import net.minecraft.class_1309;
-import net.minecraft.class_2561;
-import net.minecraft.class_2583;
-import net.minecraft.class_286;
-import net.minecraft.class_287;
-import net.minecraft.class_289;
-import net.minecraft.class_290;
-import net.minecraft.class_293;
-import net.minecraft.class_2960;
-import net.minecraft.class_310;
-import net.minecraft.class_327;
-import net.minecraft.class_332;
-import net.minecraft.class_4587;
+import net.minecraft.client.MinecraftClient;
+import net.minecraft.client.font.TextRenderer;
+import net.minecraft.client.gl.ShaderProgramKeys;
+import net.minecraft.client.gui.DrawContext;
+import net.minecraft.client.render.BufferBuilder;
+import net.minecraft.client.render.BufferRenderer;
+import net.minecraft.client.render.Tessellator;
+import net.minecraft.client.render.VertexFormat;
+import net.minecraft.client.render.VertexFormats;
+import net.minecraft.client.util.math.MatrixStack;
+import net.minecraft.entity.LivingEntity;
+import net.minecraft.text.Style;
+import net.minecraft.text.Text;
+import net.minecraft.util.Identifier;
 import org.joml.Matrix4f;
 
 public final class UiDraw {
@@ -35,10 +35,10 @@ public final class UiDraw {
 			0x3A9BFF, 0x2EE6D6, 0x4ADE80, 0xF2C14E, 0xFB923C, 0xF43F5E, 0xA78BFA, 0xFFFFFF
 	};
 
-	public static final class_2583 FONT = class_2583.field_24360.method_27704(class_2960.method_60655("playerglow", "ui"));
+	public static final Style FONT = Style.EMPTY.withFont(Identifier.of("playerglow", "ui"));
 
-	public static class_2561 fnt(String s) {
-		return class_2561.method_43470(s).method_10862(FONT);
+	public static Text fnt(String s) {
+		return Text.literal(s).setStyle(FONT);
 	}
 
 	public static int alpha(int color, float mul) {
@@ -91,18 +91,18 @@ public final class UiDraw {
 	// ---------- text ----------
 
 	/** Smooth text at any scale (uses the matrix stack, so it stays sharp). */
-	public static void txt(class_332 c, class_327 tr, String s, float x, float y, float scale, int color) {
+	public static void txt(DrawContext c, TextRenderer tr, String s, float x, float y, float scale, int color) {
 		if (((color >> 24) & 255) < 8) return;
-		class_4587 ms = c.method_51448();
-		ms.method_22903();
-		ms.method_46416(x, y, 0f);
-		ms.method_22905(scale, scale, 1f);
-		c.method_51439(tr, fnt(s), 0, 0, color, false);
-		ms.method_22909();
+		MatrixStack ms = c.getMatrices();
+		ms.push();
+		ms.translate(x, y, 0f);
+		ms.scale(scale, scale, 1f);
+		c.drawText(tr, fnt(s), 0, 0, color, false);
+		ms.pop();
 	}
 
-	public static float width(class_327 tr, String s, float scale) {
-		return tr.method_27525(fnt(s)) * scale;
+	public static float width(TextRenderer tr, String s, float scale) {
+		return tr.getWidth(fnt(s)) * scale;
 	}
 
 	// ---------- smooth anti-aliased 2D shapes (real triangles, not pixel fills) ----------
@@ -110,7 +110,7 @@ public final class UiDraw {
 	public static final class Gfx {
 		private Gfx() {}
 
-		private static class_287 bb;
+		private static BufferBuilder bb;
 		private static Matrix4f mat;
 		private static float feather = 0.5f;
 
@@ -118,22 +118,22 @@ public final class UiDraw {
 			return feather;
 		}
 
-		public static void begin(class_332 c, float scale) {
-			c.method_51452();
-			mat = new Matrix4f(c.method_51448().method_23760().method_23761());
-			double gs = class_310.method_1551().method_22683().method_4495();
+		public static void begin(DrawContext c, float scale) {
+			c.draw();
+			mat = new Matrix4f(c.getMatrices().peek().getPositionMatrix());
+			double gs = MinecraftClient.getInstance().getWindow().getScaleFactor();
 			feather = (float) (1.0 / (gs * Math.max(0.1f, scale)));
 			bb = null;
 		}
 
 		public static void end() {
 			if (bb == null) return;
-			RenderSystem.setShader(class_10142.field_53876);
+			RenderSystem.setShader(ShaderProgramKeys.POSITION_COLOR);
 			RenderSystem.enableBlend();
 			RenderSystem.defaultBlendFunc();
 			RenderSystem.disableDepthTest();
 			RenderSystem.disableCull();
-			class_286.method_43433(bb.method_60800());
+			BufferRenderer.drawWithGlobalProgram(bb.end());
 			RenderSystem.enableCull();
 			RenderSystem.enableDepthTest();
 			bb = null;
@@ -141,9 +141,9 @@ public final class UiDraw {
 
 		private static void v(float x, float y, int argb) {
 			if (bb == null) {
-				bb = class_289.method_1348().method_60827(class_293.class_5596.field_27379, class_290.field_1576);
+				bb = Tessellator.getInstance().begin(VertexFormat.DrawMode.TRIANGLES, VertexFormats.POSITION_COLOR);
 			}
-			bb.method_22918(mat, x, y, 0f).method_1336((argb >> 16) & 255, (argb >> 8) & 255, argb & 255, (argb >>> 24) & 255);
+			bb.vertex(mat, x, y, 0f).color((argb >> 16) & 255, (argb >> 8) & 255, argb & 255, (argb >>> 24) & 255);
 		}
 
 		private static void tri(float x1, float y1, int c1, float x2, float y2, int c2, float x3, float y3, int c3) {
@@ -314,55 +314,55 @@ public final class UiDraw {
 
 	// ---------- HUD: target / hit marker / info ----------
 
-	private static class_1309 lastHit = null;
+	private static LivingEntity lastHit = null;
 	private static long lastHitNanos = 0L;
 	private static float shownHealth = 0f;
 
-	public static void noteHit(class_1309 e) {
+	public static void noteHit(LivingEntity e) {
 		if (e != lastHit) {
 			lastHit = e;
-			shownHealth = e.method_6032();
+			shownHealth = e.getHealth();
 		}
 		lastHitNanos = System.nanoTime();
 	}
 
-	public static void drawTargetHud(class_332 c) {
-		class_310 mc = class_310.method_1551();
-		if (!PlayerGlowClient.targetHud || lastHit == null || mc.field_1724 == null) return;
+	public static void drawTargetHud(DrawContext c) {
+		MinecraftClient mc = MinecraftClient.getInstance();
+		if (!PlayerGlowClient.targetHud || lastHit == null || mc.player == null) return;
 		float age = (System.nanoTime() - lastHitNanos) / 1_000_000_000f;
 		if (age > 2.0f) return;
 		float a = Math.min(1f, age / 0.15f) * Math.min(1f, (2.0f - age) / 0.35f);
 
-		class_327 tr = mc.field_1772;
-		shownHealth += (lastHit.method_6032() - shownHealth) * 0.12f;
+		TextRenderer tr = mc.textRenderer;
+		shownHealth += (lastHit.getHealth() - shownHealth) * 0.12f;
 		float w = 124f, h = 36f;
-		float x = c.method_51421() / 2f + 24f;
-		float y = c.method_51443() / 2f + 18f + (1f - a) * 6f;
+		float x = c.getScaledWindowWidth() / 2f + 24f;
+		float y = c.getScaledWindowHeight() / 2f + 18f + (1f - a) * 6f;
 
 		Gfx.begin(c, 1f);
 		Gfx.shadow(x, y + 2, w, h, 9, 10, alpha(0xFF000000, 0.45f * a));
 		Gfx.rr(x, y, w, h, 9, alpha(WIN_BG, a));
 		Gfx.stroke(x, y, w, h, 9, 1f, alpha(BORDER, a));
-		float max = Math.max(1f, lastHit.method_6063());
+		float max = Math.max(1f, lastHit.getMaxHealth());
 		float frac = Math.max(0f, Math.min(1f, shownHealth / max));
 		float bx = x + 10, by = y + 24, bw = w - 20;
 		Gfx.rr(bx, by, bw, 5, 2.5f, alpha(TRACK, a));
 		if (bw * frac > 3f) Gfx.fill(bx, by, bw * frac, 5, 2.5f, alpha(C1, a), alpha(C2, a), 1, bx, by, bw, 5);
 		Gfx.end();
 
-		String name = lastHit.method_5477().getString();
+		String name = lastHit.getName().getString();
 		if (name.length() > 14) name = name.substring(0, 14);
 		txt(c, tr, name, x + 10, y + 8, 0.95f, alpha(TEXT, a));
-		String hp = String.format("%.1f", Math.max(0f, lastHit.method_6032()));
+		String hp = String.format("%.1f", Math.max(0f, lastHit.getHealth()));
 		txt(c, tr, hp, x + w - 10 - width(tr, hp, 0.95f), y + 8, 0.95f, alpha(WHITE, a));
 	}
 
-	public static void drawHitMarker(class_332 c) {
+	public static void drawHitMarker(DrawContext c) {
 		if (!PlayerGlowClient.hitMarker || lastHitNanos == 0L) return;
 		float t = (System.nanoTime() - lastHitNanos) / 1_000_000_000f / 0.4f;
 		if (t >= 1f) return;
-		float cx = c.method_51421() / 2f;
-		float cy = c.method_51443() / 2f;
+		float cx = c.getScaledWindowWidth() / 2f;
+		float cy = c.getScaledWindowHeight() / 2f;
 		float gap = 3.5f + t * 4f, len = 4.5f;
 		int col = alpha(lerp(WHITE, C2, t), 1f - t);
 		Gfx.begin(c, 1f);
@@ -374,13 +374,13 @@ public final class UiDraw {
 		Gfx.end();
 	}
 
-	public static void drawInfoHud(class_332 c) {
-		class_310 mc = class_310.method_1551();
-		if (!PlayerGlowClient.infoHud || mc.field_1724 == null) return;
-		class_327 tr = mc.field_1772;
-		String l1 = "FPS  " + mc.method_47599();
-		String l2 = String.format("XYZ  %.0f  %.0f  %.0f", mc.field_1724.method_23317(), mc.field_1724.method_23318(), mc.field_1724.method_23321());
-		String l3 = "Facing  " + mc.field_1724.method_5735().method_15434();
+	public static void drawInfoHud(DrawContext c) {
+		MinecraftClient mc = MinecraftClient.getInstance();
+		if (!PlayerGlowClient.infoHud || mc.player == null) return;
+		TextRenderer tr = mc.textRenderer;
+		String l1 = "FPS  " + mc.getCurrentFps();
+		String l2 = String.format("XYZ  %.0f  %.0f  %.0f", mc.player.getX(), mc.player.getY(), mc.player.getZ());
+		String l3 = "Facing  " + mc.player.getHorizontalFacing().asString();
 		float tw = Math.max(width(tr, l1, 0.95f), Math.max(width(tr, l2, 0.95f), width(tr, l3, 0.95f)));
 		float w = tw + 20f, h = 48f, x = 8f, y = 8f;
 		Gfx.begin(c, 1f);
@@ -396,11 +396,11 @@ public final class UiDraw {
 
 	// ---------- 3D helpers ----------
 
-	public static void vtx(class_287 bb, Matrix4f m, float x, float y, float z, int r, int g, int b, int a) {
-		bb.method_22918(m, x, y, z).method_1336(r, g, b, a);
+	public static void vtx(BufferBuilder bb, Matrix4f m, float x, float y, float z, int r, int g, int b, int a) {
+		bb.vertex(m, x, y, z).color(r, g, b, a);
 	}
 
-	public static void quad(class_287 bb, Matrix4f m,
+	public static void quad(BufferBuilder bb, Matrix4f m,
 			float x1, float y1, float z1, float x2, float y2, float z2,
 			float x3, float y3, float z3, float x4, float y4, float z4,
 			int r, int g, int b, int a) {
@@ -410,7 +410,7 @@ public final class UiDraw {
 		vtx(bb, m, x4, y4, z4, r, g, b, a);
 	}
 
-	public static void cuboid(class_287 bb, Matrix4f m,
+	public static void cuboid(BufferBuilder bb, Matrix4f m,
 			float x1, float y1, float z1, float x2, float y2, float z2,
 			int r, int g, int b, int a) {
 		quad(bb, m, x1, y1, z1, x2, y1, z1, x2, y2, z1, x1, y2, z1, r, g, b, a);
@@ -422,7 +422,7 @@ public final class UiDraw {
 	}
 
 	/** One glowing elongated crystal (flat bipyramid), spinning around its axis and tilted. */
-	public static void crystal(class_287 bb, Matrix4f m, float cx, float cy, float cz,
+	public static void crystal(BufferBuilder bb, Matrix4f m, float cx, float cy, float cz,
 			float len, float wid, float spin, float tilt, float tiltDir, int rgb, int a, boolean shaded) {
 		float wz = wid * 0.55f;
 		float[][] v = {
@@ -456,28 +456,28 @@ public final class UiDraw {
 	}
 
 	/** ESP Arrows: small glowing petals around the crosshair pointing toward players/mobs. */
-	public static void drawEspArrows(class_332 c) {
+	public static void drawEspArrows(DrawContext c) {
 		if (!PlayerGlowClient.espArrows) return;
-		class_310 mc = class_310.method_1551();
-		if (mc.field_1724 == null || mc.field_1687 == null || mc.field_1690.field_1842) return;
-		float cx = c.method_51421() / 2f, cy = c.method_51443() / 2f;
+		MinecraftClient mc = MinecraftClient.getInstance();
+		if (mc.player == null || mc.world == null || mc.options.hudHidden) return;
+		float cx = c.getScaledWindowWidth() / 2f, cy = c.getScaledWindowHeight() / 2f;
 		int rgb = PlayerGlowClient.arrowColor & 0xFFFFFF;
 		float al = PlayerGlowClient.arrowAlpha;
-		float pyaw = mc.field_1724.method_36454();
-		double px = mc.field_1724.method_23317(), pz = mc.field_1724.method_23321();
+		float pyaw = mc.player.getYaw();
+		double px = mc.player.getX(), pz = mc.player.getZ();
 		double t = System.nanoTime() / 1_000_000_000.0;
 		Gfx.begin(c, 1f);
 		int shown = 0;
-		for (net.minecraft.class_1297 e : mc.field_1687.method_18112()) {
+		for (net.minecraft.entity.Entity e : mc.world.getEntities()) {
 			if (shown >= 24) break;
-			if (!(e instanceof class_1309) || e == mc.field_1724 || !e.method_5805() || e.method_7325()) continue;
-			boolean pl = e instanceof net.minecraft.class_1657;
+			if (!(e instanceof LivingEntity) || e == mc.player || !e.isAlive() || e.isSpectator()) continue;
+			boolean pl = e instanceof net.minecraft.entity.player.PlayerEntity;
 			if (pl ? !PlayerGlowClient.arrowPlayers : !PlayerGlowClient.arrowMobs) continue;
-			double dx = e.method_23317() - px, dz = e.method_23321() - pz;
+			double dx = e.getX() - px, dz = e.getZ() - pz;
 			double dist = Math.sqrt(dx * dx + dz * dz);
 			if (dist < 1.0 || dist > 64.0) continue;
 			double ey = Math.toDegrees(Math.atan2(dz, dx)) - 90.0;
-			double rel = Math.toRadians(net.minecraft.class_3532.method_15338(ey - pyaw));
+			double rel = Math.toRadians(net.minecraft.util.math.MathHelper.wrapDegrees(ey - pyaw));
 			float ux = (float) Math.sin(rel), uy = (float) -Math.cos(rel);
 			float rad = 26f + 2f * (float) Math.sin(t * 2.2 + shown);
 			float bx = cx + ux * rad, by = cy + uy * rad;
@@ -497,7 +497,7 @@ public final class UiDraw {
 	}
 
 	/** Translucent 3D box with solid edges. */
-	public static void espBox(class_287 bb, Matrix4f m,
+	public static void espBox(BufferBuilder bb, Matrix4f m,
 			float x1, float y1, float z1, float x2, float y2, float z2,
 			int rgb, float alpha, float t) {
 		int r = (rgb >> 16) & 255, g = (rgb >> 8) & 255, b = rgb & 255;
@@ -528,7 +528,7 @@ public final class UiDraw {
 	}
 
 	/** Conical straw hat: curved cone, woven shading, dark rim band and a small top knob. */
-	public static void chinaHat(class_287 bb, Matrix4f m,
+	public static void chinaHat(BufferBuilder bb, Matrix4f m,
 			float cx, float by, float cz, float radius, float spin, int rgb, float alpha) {
 		final int rings = 7, seg = 30;
 		float height = radius * 0.62f;
