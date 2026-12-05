@@ -1,5 +1,10 @@
 package com.example.playerglow;
 
+import net.minecraft.client.MinecraftClient;
+import net.minecraft.client.gui.DrawContext;
+import net.minecraft.client.gui.screen.Screen;
+import net.minecraft.client.util.math.MatrixStack;
+import net.minecraft.text.Text;
 import org.lwjgl.glfw.GLFW;
 
 import java.util.ArrayList;
@@ -11,11 +16,6 @@ import java.util.function.DoubleConsumer;
 import java.util.function.DoubleSupplier;
 import java.util.function.IntConsumer;
 import java.util.function.IntSupplier;
-import net.minecraft.class_2561;
-import net.minecraft.class_310;
-import net.minecraft.class_332;
-import net.minecraft.class_437;
-import net.minecraft.class_4587;
 
 import static com.example.playerglow.UiDraw.BORDER;
 import static com.example.playerglow.UiDraw.C1;
@@ -29,7 +29,7 @@ import static com.example.playerglow.UiDraw.WIN_BG;
 import static com.example.playerglow.UiDraw.alpha;
 import static com.example.playerglow.UiDraw.lerp;
 
-public class PlayerGlowScreen extends class_437 {
+public class PlayerGlowScreen extends Screen {
 	// design size of the window (GUI units); everything is laid out in this space
 	private static final int W = 452, H = 300, SB = 62, WRAD = 16;
 	private static final int CX = SB + 12, CW = W - SB - 24;
@@ -173,7 +173,7 @@ public class PlayerGlowScreen extends class_437 {
 	private float tx = 0f, ty = 0f, ts = 1f;
 
 	public PlayerGlowScreen() {
-		super(class_2561.method_43470("Playboi Carti Client"));
+		super(Text.literal("Playboi Carti Client"));
 		contentStart = openStart + 120_000_000L;
 
 		modules.add(new Module("Aimbot", "Наводит прицел на\nигроков и мобов", CAT_COMBAT, VIEW_AIMBOT,
@@ -205,7 +205,7 @@ public class PlayerGlowScreen extends class_437 {
 				() -> PlayerGlowClient.xray,
 				v -> {
 					PlayerGlowClient.xray = v;
-					class_310.method_1551().field_1769.method_3279();
+					MinecraftClient.getInstance().worldRenderer.reload();
 				}));
 		modules.add(new Module("Target HUD", "Здоровье цели на 2 секунды\nпосле вашего удара", CAT_RENDER, -1,
 				() -> PlayerGlowClient.targetHud, v -> PlayerGlowClient.targetHud = v));
@@ -238,7 +238,7 @@ public class PlayerGlowScreen extends class_437 {
 	// ---------- layout ----------
 
 	@Override
-	protected void method_25426() {
+	protected void init() {
 		layout();
 	}
 
@@ -422,7 +422,7 @@ public class PlayerGlowScreen extends class_437 {
 	}
 
 	@Override
-	public void method_25419() {
+	public void close() {
 		if (!closing) {
 			closing = true;
 			closeStart = System.nanoTime();
@@ -444,12 +444,12 @@ public class PlayerGlowScreen extends class_437 {
 		return alpha(c, fade);
 	}
 
-	private void txt(class_332 c, String s, float x, float y, float scale, int color) {
-		UiDraw.txt(c, this.field_22793, s, x, y, scale, fa(color));
+	private void txt(DrawContext c, String s, float x, float y, float scale, int color) {
+		UiDraw.txt(c, this.textRenderer, s, x, y, scale, fa(color));
 	}
 
 	private float tw(String s, float scale) {
-		return UiDraw.width(this.field_22793, s, scale);
+		return UiDraw.width(this.textRenderer, s, scale);
 	}
 
 	private void initFlakes() {
@@ -475,7 +475,7 @@ public class PlayerGlowScreen extends class_437 {
 	// ---------- render ----------
 
 	@Override
-	public void method_25394(class_332 ctx, int mouseX, int mouseY, float delta) {
+	public void render(DrawContext ctx, int mouseX, int mouseY, float delta) {
 		long now = System.nanoTime();
 		float dt = Math.min(0.1f, (now - lastNanos) / 1_000_000_000f);
 		lastNanos = now;
@@ -485,7 +485,7 @@ public class PlayerGlowScreen extends class_437 {
 		if (closing) {
 			p = 1f - (now - closeStart) / 1_000_000_000f / 0.35f;
 			if (p <= 0f) {
-				class_310.method_1551().method_1507(null);
+				MinecraftClient.getInstance().setScreen(null);
 				return;
 			}
 		} else {
@@ -496,14 +496,14 @@ public class PlayerGlowScreen extends class_437 {
 		fade = ease;
 		contentT = (now - contentStart) / 1_000_000_000f;
 
-		this.method_25420(ctx, mouseX, mouseY, delta);
+		this.renderBackground(ctx, mouseX, mouseY, delta);
 
-		float screenFit = Math.min((this.field_22789 - 10f) / W, (this.field_22790 - 10f) / H);
+		float screenFit = Math.min((this.width - 10f) / W, (this.height - 10f) / H);
 		float base = Math.max(0.3f, Math.min(screenFit, menuScale));
 		float sa = 0.94f + 0.06f * ease;
 		ts = base * sa;
-		tx = (this.field_22789 - W * ts) / 2f + offX;
-		ty = (this.field_22790 - H * ts) / 2f + offY + (1f - ease) * 14f;
+		tx = (this.width - W * ts) / 2f + offX;
+		ty = (this.height - H * ts) / 2f + offY + (1f - ease) * 14f;
 
 		double lmx = (mouseX - tx) / ts, lmy = (mouseY - ty) / ts;
 		boolean live = !closing;
@@ -557,10 +557,10 @@ public class PlayerGlowScreen extends class_437 {
 		}
 
 		// ---- shapes ----
-		class_4587 ms = ctx.method_51448();
-		ms.method_22903();
-		ms.method_46416(tx, ty, 0f);
-		ms.method_22905(ts, ts, 1f);
+		MatrixStack ms = ctx.getMatrices();
+		ms.push();
+		ms.translate(tx, ty, 0f);
+		ms.scale(ts, ts, 1f);
 
 		UiDraw.Gfx.begin(ctx, ts);
 		UiDraw.Gfx.shadow(0, 10, W, H, WRAD, 30, fa(0x99000000));
@@ -648,7 +648,7 @@ public class PlayerGlowScreen extends class_437 {
 			drawSettingsText(ctx, cf);
 		}
 
-		ms.method_22909();
+		ms.pop();
 	}
 
 	private static boolean inRect(double mx, double my, float x, float y, float w, float h) {
@@ -663,7 +663,7 @@ public class PlayerGlowScreen extends class_437 {
 		return m.y + 13;
 	}
 
-	private void drawSearchShapes(class_332 ctx, float time) {
+	private void drawSearchShapes(DrawContext ctx, float time) {
 		UiDraw.Gfx.rr(CX, 12, CW, 26, 9, fa(CARD_OFF));
 		UiDraw.Gfx.stroke(CX, 12, CW, 26, 9, 1f, fa(searchFocus ? 0x55FFFFFF : BORDER));
 		UiDraw.Gfx.ringCircle(CX + 15, 24.5f, 4.2f, 1.2f, fa(MUTED));
@@ -710,7 +710,7 @@ public class PlayerGlowScreen extends class_437 {
 		}
 	}
 
-	private void drawModuleText(class_332 ctx, Module m, float cf0) {
+	private void drawModuleText(DrawContext ctx, Module m, float cf0) {
 		float ap = appearOf(m);
 		float cf = cf0 * ap;
 		float y0 = m.y + (1f - ap) * 8f;
@@ -785,7 +785,7 @@ public class PlayerGlowScreen extends class_437 {
 		}
 	}
 
-	private void drawSettingsText(class_332 ctx, float cf) {
+	private void drawSettingsText(DrawContext ctx, float cf) {
 		if (view != VIEW_LIST) txt(ctx, viewTitle, CX + 30, 19.5f, 1.1f, TEXT);
 		for (Toggle t : toggles) {
 			txt(ctx, t.label, t.x + 11, t.y + 8.5f, 0.9f, alpha(lerp(MUTED, WHITE, 0.4f + 0.6f * t.on), cf));
@@ -825,19 +825,19 @@ public class PlayerGlowScreen extends class_437 {
 	}
 
 	@Override
-	public boolean method_25402(double mouseX, double mouseY, int button) {
+	public boolean mouseClicked(double mouseX, double mouseY, int button) {
 		if (closing) return true;
 		double lmx = (mouseX - tx) / ts, lmy = (mouseY - ty) / ts;
 
 		if (lmx < 0 || lmy < 0 || lmx >= W || lmy >= H) {
-			return super.method_25402(mouseX, mouseY, button);
+			return super.mouseClicked(mouseX, mouseY, button);
 		}
 		if (button != 0 && button != 1) return true;
 		Module wasListening = listening;
 		listening = null;
 
 		if (inRect(lmx, lmy, SB / 2f - 17, H - 44, 34, 30)) {
-			this.method_25419();
+			this.close();
 			return true;
 		}
 		for (int slot = 0; slot < 4; slot++) {
@@ -922,45 +922,45 @@ public class PlayerGlowScreen extends class_437 {
 	}
 
 	@Override
-	public boolean method_25403(double mouseX, double mouseY, int button, double deltaX, double deltaY) {
+	public boolean mouseDragged(double mouseX, double mouseY, int button, double deltaX, double deltaY) {
 		if (button == 0) {
 			if (dragSlider != null) {
 				updateSlider(dragSlider, (mouseX - tx) / ts);
 				return true;
 			}
 			if (movingWindow) {
-				offX = Math.max(-this.field_22789 * 0.6f, Math.min(this.field_22789 * 0.6f, offX + (float) deltaX));
-				offY = Math.max(-this.field_22790 * 0.6f, Math.min(this.field_22790 * 0.6f, offY + (float) deltaY));
+				offX = Math.max(-this.width * 0.6f, Math.min(this.width * 0.6f, offX + (float) deltaX));
+				offY = Math.max(-this.height * 0.6f, Math.min(this.height * 0.6f, offY + (float) deltaY));
 				return true;
 			}
 		}
-		return super.method_25403(mouseX, mouseY, button, deltaX, deltaY);
+		return super.mouseDragged(mouseX, mouseY, button, deltaX, deltaY);
 	}
 
 	@Override
-	public boolean method_25406(double mouseX, double mouseY, int button) {
+	public boolean mouseReleased(double mouseX, double mouseY, int button) {
 		if (button == 0) {
 			dragSlider = null;
 			movingWindow = false;
 			menuScale = pendingScale;
 			PlayerGlowClient.saveConfig();
 		}
-		return super.method_25406(mouseX, mouseY, button);
+		return super.mouseReleased(mouseX, mouseY, button);
 	}
 
 	@Override
-	public boolean method_25400(char chr, int modifiers) {
+	public boolean charTyped(char chr, int modifiers) {
 		if (searchFocus && view == VIEW_LIST && chr >= 32 && query.length() < 18) {
 			query += chr;
 			contentStart = System.nanoTime();
 			layout();
 			return true;
 		}
-		return super.method_25400(chr, modifiers);
+		return super.charTyped(chr, modifiers);
 	}
 
 	@Override
-	public boolean method_25404(int keyCode, int scanCode, int modifiers) {
+	public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
 		if (listening != null) {
 			if (keyCode == GLFW.GLFW_KEY_ESCAPE) {
 				listening = null;
@@ -988,17 +988,17 @@ public class PlayerGlowScreen extends class_437 {
 				return true;
 			}
 		}
-		return super.method_25404(keyCode, scanCode, modifiers);
+		return super.keyPressed(keyCode, scanCode, modifiers);
 	}
 
 	@Override
-	public void method_25432() {
+	public void removed() {
 		PlayerGlowClient.saveConfig();
-		super.method_25432();
+		super.removed();
 	}
 
 	@Override
-	public boolean method_25421() {
+	public boolean shouldPause() {
 		return false;
 	}
 }
